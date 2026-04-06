@@ -260,8 +260,20 @@ pub enum PhysNodeKind {
         n: usize,
         offset: usize,
     },
+    ForwardFill {
+        input: PhysStream,
+        limit: Option<IdxSize>,
+    },
+    BackwardFill {
+        input: PhysStream,
+        limit: Option<IdxSize>,
+    },
     Rle(PhysStream),
     RleId(PhysStream),
+    SortedUnique {
+        input: PhysStream,
+        keys: Vec<PlSmallStr>,
+    },
     PeakMinMax {
         input: PhysStream,
         is_peak_max: bool,
@@ -347,6 +359,13 @@ pub enum PhysNodeKind {
         aggs: Vec<ExprIR>,
     },
 
+    #[cfg(feature = "is_first_distinct")]
+    IsFirstDistinct {
+        input: PhysStream,
+        out_name: PlSmallStr,
+        columns: Vec<PlSmallStr>,
+    },
+
     EquiJoin {
         input_left: PhysStream,
         input_right: PhysStream,
@@ -391,6 +410,19 @@ pub enum PhysNodeKind {
         tmp_left_key_col: Option<PlSmallStr>,
         tmp_right_key_col: Option<PlSmallStr>,
         args: JoinArgs,
+    },
+
+    #[cfg(feature = "iejoin")]
+    RangeJoin {
+        input_left: PhysStream,
+        input_right: PhysStream,
+        left_on: Vec<PlSmallStr>,
+        right_on: Vec<PlSmallStr>,
+        tmp_left_key_cols: Vec<Option<PlSmallStr>>,
+        tmp_right_key_cols: Vec<Option<PlSmallStr>>,
+        descending: bool,
+        args: JoinArgs,
+        options: polars_ops::frame::IEJoinOptions,
     },
 
     /// Generic fallback for (as-of-yet) unsupported streaming joins.
@@ -470,9 +502,18 @@ fn visit_node_inputs_mut(
             | PhysNodeKind::Sort { input, .. }
             | PhysNodeKind::Multiplexer { input }
             | PhysNodeKind::GatherEvery { input, .. }
+            | PhysNodeKind::ForwardFill { input, .. }
+            | PhysNodeKind::BackwardFill { input, .. }
             | PhysNodeKind::Rle(input)
             | PhysNodeKind::RleId(input)
+            | PhysNodeKind::SortedUnique { input, .. }
             | PhysNodeKind::PeakMinMax { input, .. } => {
+                rec!(input.node);
+                visit(input);
+            },
+
+            #[cfg(feature = "is_first_distinct")]
+            PhysNodeKind::IsFirstDistinct { input, .. } => {
                 rec!(input.node);
                 visit(input);
             },
@@ -520,6 +561,18 @@ fn visit_node_inputs_mut(
                 ..
             }
             | PhysNodeKind::AsOfJoin {
+                input_left,
+                input_right,
+                ..
+            } => {
+                rec!(input_left.node);
+                rec!(input_right.node);
+                visit(input_left);
+                visit(input_right);
+            },
+
+            #[cfg(feature = "iejoin")]
+            PhysNodeKind::RangeJoin {
                 input_left,
                 input_right,
                 ..
@@ -646,7 +699,7 @@ pub fn build_physical_plan(
     ir_arena: &mut Arena<IR>,
     expr_arena: &mut Arena<AExpr>,
     phys_sm: &mut SlotMap<PhysNodeKey, PhysNode>,
-    ctx: StreamingLowerIRContext,
+    ctx: StreamingLowerIRContext<'_>,
 ) -> PolarsResult<PhysNodeKey> {
     let mut schema_cache = PlHashMap::with_capacity(ir_arena.len());
     let mut expr_cache = ExprCache::with_capacity(expr_arena.len());

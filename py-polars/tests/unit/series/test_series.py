@@ -1271,6 +1271,21 @@ def test_comparisons_int_series_to_float_scalar() -> None:
     assert_series_equal(srs_int > 1.5, pl.Series([False, True, True, True]))
 
 
+def test_comparisons_uint128_series_to_scalar() -> None:
+    boundary = 1 << 100
+    srs_u128 = pl.Series(
+        [boundary - 1, boundary, boundary + 1, None],
+        dtype=pl.UInt128,
+    )
+
+    assert_series_equal(srs_u128 == boundary, pl.Series([False, True, False, None]))
+    assert_series_equal(srs_u128 != boundary, pl.Series([True, False, True, None]))
+    assert_series_equal(srs_u128 < boundary, pl.Series([True, False, False, None]))
+    assert_series_equal(srs_u128 <= boundary, pl.Series([True, True, False, None]))
+    assert_series_equal(srs_u128 > boundary, pl.Series([False, False, True, None]))
+    assert_series_equal(srs_u128 >= boundary, pl.Series([False, True, True, None]))
+
+
 def test_comparisons_datetime_series_to_date_scalar() -> None:
     srs_date = pl.Series([date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3)])
     dt = datetime(2023, 1, 1, 12, 0, 0)
@@ -2443,3 +2458,27 @@ def test_multiply_int_series_by_timedelta_26205() -> None:
         [timedelta(seconds=5), timedelta(seconds=10), timedelta(seconds=15)]
     )
     assert_series_equal(expected, result)
+
+
+@pytest.mark.parametrize(
+    "dtype", [pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16]
+)
+def test_setitem_integer_dtypes_27110(dtype: pl.DataType) -> None:
+    s = pl.Series("a", [1, 2, 3])
+    idx = pl.Series([0, 2], dtype=dtype)
+    s[idx] = 99
+    assert s.to_list() == [99, 2, 99]
+
+
+def test_setitem_negative_index_27110() -> None:
+    s = pl.Series("a", [1, 2, 3])
+    idx = pl.Series([-1])
+    s[idx] = 99
+    assert s.to_list() == [1, 2, 99]
+
+
+def test_setitem_invalid_series_dtype_27110() -> None:
+    s = pl.Series("a", [1, 2, 3])
+    idx = pl.Series([0.0, 2.0])
+    with pytest.raises(TypeError, match="cannot use Series of dtype"):
+        s[idx] = 99
